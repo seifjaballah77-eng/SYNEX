@@ -89,7 +89,8 @@ function openTool(name){
 if(!isGuest&&!isSignedIn){openLogin();return}
 $("installApp").classList.add("hidden");$("tools").classList.add("hidden");document.querySelector(".hero").classList.add("hidden");$("workspace").classList.remove("hidden");
 document.querySelectorAll(".side-tool").forEach(b=>b.classList.toggle("active",b.dataset.tool===name));
-if(name==="compressor")renderCompressor();
+if(name==="rawpng")renderRawPng();
+else if(name==="compressor")renderCompressor();
 else if(name==="qrreader")renderQrReader();
 else if(name==="qrgenerator")renderQrGenerator();
 else if(name==="screentext")renderScreenText();
@@ -573,6 +574,125 @@ el("vsStopRecord").onclick=()=>{if(recorder&&recorder.state!=="inactive")recorde
 video.addEventListener("loadedmetadata",()=>{const ready=!!sourceFile;el("vsSnapshot").disabled=!ready;el("vsSeekStart").disabled=!ready;el("vsSeekEnd").disabled=!ready});
 window.addEventListener("beforeunload",()=>{if(sourceUrl)URL.revokeObjectURL(sourceUrl);if(resultUrl)URL.revokeObjectURL(resultUrl)},{once:true});
 }
+
+function renderRawPng(){
+$("toolContent").innerHTML=`
+<div class="tool-workspace rawpng-workspace"><span class="section-kicker">SYNEX RAW DEVELOPMENT</span><h2>تحويل RAW إلى PNG</h2>
+<p>حوّل صور الكاميرات إلى PNG محلياً على جهازك. PNG يحفظ ناتج التطوير دون ضغط فاقد، مع إبقاء أبعاد الصورة كاملة قدر الإمكان.</p>
+<div class="compress-panel rawpng-panel">
+<div class="rawpng-intro"><div class="rawpng-mark">RAW <span>→</span> PNG</div><div><b>تحويل دفعات كبيرة</b><small>حتى 200 صورة • حد اختيار مستهدف 3GB</small></div></div>
+<label class="file-drop" for="rawFiles"><span class="drop-symbol">＋</span><strong>اسحب ملفات RAW هنا أو اخترها</strong><small>CR2 · CR3 · NEF · ARW · DNG · RAF · ORF · RW2 · PEF · SRW</small></label>
+<input id="rawFiles" type="file" multiple accept=".cr2,.cr3,.nef,.nrw,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.sr2,.srf,.3fr,.fff,.iiq,.x3f,.kdc,.dcr,.erf,.mef,.mos,.mrw,.raw" class="hidden">
+<div class="rawpng-stats"><div><small>الصور المحددة</small><b id="rawCount">0 / 200</b></div><div><small>الحجم الإجمالي</small><b id="rawSize">0 MB</b></div><div><small>الحالة</small><b id="rawState">بانتظار الملفات</b></div></div>
+<div id="rawFileList" class="raw-file-list"><div class="raw-empty">لم تتم إضافة صور بعد.</div></div>
+<div class="rawpng-actions"><button class="ghost-btn" id="rawChooseFolder" type="button">اختيار مجلد حفظ</button><button class="ghost-btn" id="rawClear" type="button" disabled>مسح القائمة</button><button class="primary-btn" id="rawStart" type="button" disabled>ابدأ التحويل إلى PNG</button></div>
+<div class="raw-folder-status" id="rawFolderStatus">بدون مجلد محدد: سيظهر زر تنزيل لكل صورة بعد تحويلها.</div>
+<div class="progress-wrap hidden" id="rawProgress"><div class="progress-track"><span id="rawProgressBar"></span></div><small id="rawProgressText">جاهز...</small></div>
+<div id="rawGallery" class="raw-gallery hidden"><div class="vs-section-title"><b>معاينة النتائج</b><small>صور مصغرة للنتائج المحوّلة • افتح الصورة لمعاينتها</small></div><div class="raw-gallery-grid" id="rawGalleryGrid"></div></div>
+<p class="compression-note">تنبيه جودة: PNG لا يضيف ضغطاً فاقداً، لكنه لا يعيد معلومات RAW التي لا تنتقل إلى صورة RGB مطوّرة. إعدادات توازن الأبيض والألوان تعتمد على محرك LibRaw. تتم معالجة صورة واحدة في كل مرة لتقليل استهلاك الذاكرة.</p>
+</div></div>`;
+const input=$("rawFiles"),list=$("rawFileList"),start=$("rawStart"),clear=$("rawClear"),folderBtn=$("rawChooseFolder");
+const MAX_COUNT=200,MAX_BYTES=3*1024*1024*1024;
+const allowed=/\.(cr2|cr3|nef|nrw|arw|dng|raf|orf|rw2|pef|srw|sr2|srf|3fr|fff|iiq|x3f|kdc|dcr|erf|mef|mos|mrw|raw)$/i;
+let files=[],folder=null,decoderModule=null,working=false;
+const fmt=n=>n>=1024**3?(n/1024**3).toFixed(2)+" GB":n>=1024**2?(n/1024**2).toFixed(1)+" MB":(n/1024).toFixed(0)+" KB";
+const setState=t=>$("rawState").textContent=t;
+function refresh(){
+ const total=files.reduce((n,f)=>n+f.size,0);
+ $("rawCount").textContent=files.length+" / "+MAX_COUNT;$("rawSize").textContent=fmt(total);
+ clear.disabled=working||!files.length;start.disabled=working||!files.length||total>MAX_BYTES;
+ list.innerHTML=files.length?files.map((f,i)=>'<div class="raw-file-row"><span class="raw-file-index">'+(i+1)+'</span><div><b>'+escapeHtml(f.name)+'</b><small>'+fmt(f.size)+'</small></div><span class="raw-file-status" id="rawItem'+i+'">جاهز</span></div>').join(""):'<div class="raw-empty">لم تتم إضافة صور بعد.</div>';
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+input.addEventListener("change",()=>{
+ const incoming=Array.from(input.files||[]).filter(f=>allowed.test(f.name));
+ const invalid=(input.files||[]).length-incoming.length;
+ const merged=files.concat(incoming);
+ const total=merged.reduce((n,f)=>n+f.size,0);
+ if(merged.length>MAX_COUNT){toast("الحد الأقصى 200 صورة في الدفعة.");input.value="";return}
+ if(total>MAX_BYTES){toast("تجاوزت الدفعة حد 3GB. اختر مجموعة أصغر.");input.value="";return}
+ files=merged;
+ if(invalid)toast("تم تجاهل "+invalid+" ملفاً ليس بصيغة RAW مدعومة.");
+ refresh();setState("تمت إضافة الصور");input.value="";
+});
+const drop=input.previousElementSibling;
+drop.addEventListener("dragover",e=>{e.preventDefault();drop.classList.add("drag-over")});
+drop.addEventListener("dragleave",()=>drop.classList.remove("drag-over"));
+drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("drag-over");const incoming=Array.from(e.dataTransfer.files||[]).filter(f=>allowed.test(f.name));const merged=files.concat(incoming);if(merged.length>MAX_COUNT||merged.reduce((n,f)=>n+f.size,0)>MAX_BYTES){toast("تجاوزت الدفعة حد 200 صورة أو 3GB.");return}files=merged;refresh();setState("تمت إضافة الصور")});
+folderBtn.onclick=async()=>{
+ if(!("showDirectoryPicker"in window)){toast("اختيار مجلد الحفظ غير مدعوم في هذا المتصفح. استخدم تنزيل كل صورة.");return}
+ try{folder=await window.showDirectoryPicker({mode:"readwrite"});$("rawFolderStatus").textContent="مجلد الحفظ: "+(folder.name||"مجلد محدد")+" — سيتم حفظ كل PNG مباشرة داخله."}
+ catch(e){if(e.name!=="AbortError")toast("تعذر اختيار المجلد: "+e.message)}
+};
+clear.onclick=()=>{if(working)return;files=[];refresh();setState("تم مسح القائمة");$("rawGallery").classList.add("hidden");$("rawGalleryGrid").innerHTML=""};
+async function loadDecoder(){
+ if(decoderModule)return decoderModule;
+ setState("تحميل محرك RAW...");
+ const mod=await import("https://esm.sh/libraw-wasm@1.6.0");
+ decoderModule=mod.default||mod.LibRaw||mod;
+ return decoderModule;
+}
+function saveBlob(blob,name){
+ const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+function blobToThumb(blob){
+ return new Promise(resolve=>{const url=URL.createObjectURL(blob),im=new Image();im.onload=()=>{const c=document.createElement("canvas"),scale=Math.min(1,360/Math.max(im.naturalWidth,im.naturalHeight));c.width=Math.max(1,Math.round(im.naturalWidth*scale));c.height=Math.max(1,Math.round(im.naturalHeight*scale));c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);resolve(c.toDataURL("image/jpeg",.78))};im.onerror=()=>{URL.revokeObjectURL(url);resolve("")};im.src=url});
+}
+async function convertOne(file,index,LibRaw){
+ let raw=null;
+ try{
+  raw=new LibRaw();
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  await raw.open(bytes);
+  const result=await raw.imageData();
+  const width=result.width,height=result.height,data=result.data;
+  if(!width||!height||!data)throw new Error("لم يُرجع محرك RAW بيانات صورة صالحة");
+  const channels=result.channels||Math.round(data.length/(width*height));
+  if(channels!==3&&channels!==4)throw new Error("تنسيق بيانات الصورة غير مدعوم ("+channels+" قنوات)");
+  const rgba=new Uint8ClampedArray(width*height*4);
+  for(let p=0,q=0;p<width*height;p++,q+=channels){
+   const factor=data instanceof Uint16Array?1/257:1;
+   rgba[p*4]=Math.round(data[q]*factor);rgba[p*4+1]=Math.round(data[q+1]*factor);rgba[p*4+2]=Math.round(data[q+2]*factor);rgba[p*4+3]=channels===4?Math.round(data[q+3]*factor):255;
+  }
+  const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext("2d",{alpha:false});ctx.putImageData(new ImageData(rgba,width,height),0,0);
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("فشل إنشاء PNG")),"image/png"));
+  canvas.width=canvas.height=1;
+  const thumb=await blobToThumb(blob);
+  const outName=file.name.replace(/\.[^.]+$/,"")+".png";
+  if(folder){const handle=await folder.getFileHandle(outName,{create:true});const writable=await handle.createWritable();await writable.write(blob);await writable.close()}
+  else saveBlob(blob,outName);
+  const card=document.createElement("article");card.className="raw-result-card";
+  card.innerHTML=(thumb?'<img src="'+thumb+'" alt="معاينة '+escapeHtml(outName)+'">':'<div class="raw-thumb-placeholder">PNG</div>')+'<div><b>'+escapeHtml(outName)+'</b><small>'+width.toLocaleString()+" × "+height.toLocaleString()+" • "+fmt(blob.size)+'</small></div><span class="raw-done">تم التحويل</span>';
+  $("rawGalleryGrid").appendChild(card);$("rawGallery").classList.remove("hidden");
+  const item=$("rawItem"+index);if(item)item.textContent="تم";
+  return true;
+ }catch(e){const item=$("rawItem"+index);if(item)item.textContent="فشل";throw e}
+ finally{if(raw&&typeof raw.dispose==="function")raw.dispose()}
+}
+start.onclick=async()=>{
+ if(working||!files.length)return;
+ working=true;start.disabled=true;clear.disabled=true;folderBtn.disabled=true;
+ $("rawGalleryGrid").innerHTML="";$("rawGallery").classList.add("hidden");$("rawProgress").classList.remove("hidden");
+ let completed=0,failed=0;
+ try{
+  const LibRaw=await loadDecoder();
+  for(let i=0;i<files.length;i++){
+   const file=files[i];$("rawProgressText").textContent="تحويل "+(i+1)+" من "+files.length+": "+file.name;
+   $("rawProgressBar").style.width=(i/files.length*100)+"%";setState("جارٍ التحويل");
+   try{await convertOne(file,i,LibRaw);completed++}
+   catch(e){failed++;const row=document.createElement("div");row.className="raw-file-row raw-file-error";row.textContent=file.name+" — "+(e.message||"تعذر التحويل");$("rawGalleryGrid").appendChild(row)}
+   $("rawProgressBar").style.width=((i+1)/files.length*100)+"%";
+  }
+  $("rawProgressText").textContent="اكتمل: "+completed+" صورة • فشل: "+failed;
+  setState("اكتمل التحويل");
+  toast("اكتمل تحويل "+completed+" صورة إلى PNG.");
+ }catch(e){setState("تعذر تحميل المحرك");$("rawProgressText").textContent="خطأ: "+(e.message||"تعذر تحميل محرك RAW");toast("تعذر تشغيل محرك RAW: "+(e.message||"خطأ"))}
+ finally{working=false;start.disabled=!files.length;clear.disabled=!files.length;folderBtn.disabled=false}
+};
+refresh();
+}
+
 function renderTextLab(){
 $("toolContent").innerHTML=[
 '<div class="tool-workspace textlab-workspace"><span class="section-kicker">SYNEX TEXT LAB</span><h2>مختبر النصوص</h2><p>أدوات مجانية للنصوص وكلمات المرور. كل العمليات تتم محلياً في متصفحك.</p>',
