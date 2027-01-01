@@ -632,8 +632,29 @@ clear.onclick=()=>{if(working)return;files=[];refresh();setState("تم مسح ا
 async function loadDecoder(){
  if(decoderModule)return decoderModule;
  setState("تحميل محرك RAW...");
+ // GitHub Pages يمنع إنشاء Worker مباشرة من عنوان CDN.
+ // ننشئ Worker محلياً من Blob ثم نستورد ملف العامل من CDN داخل سياقه.
+ if(!window.__synexRawWorkerBridge){
+  const NativeWorker=window.Worker;
+  function SynexWorker(scriptURL,options){
+   const target=new URL(scriptURL,document.baseURI);
+   if(target.origin!==location.origin && /libraw-wasm-nothread.*worker\.js$/i.test(target.href)){
+    const source="import("+JSON.stringify(target.href)+");";
+    const blobURL=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
+    const worker=new NativeWorker(blobURL,{...(options||{}),type:"module"});
+    worker.addEventListener("error",()=>URL.revokeObjectURL(blobURL),{once:true});
+    return worker;
+   }
+   return new NativeWorker(scriptURL,options);
+  }
+  SynexWorker.prototype=NativeWorker.prototype;
+  Object.setPrototypeOf(SynexWorker,NativeWorker);
+  window.Worker=SynexWorker;
+  window.__synexRawWorkerBridge=true;
+ }
  const mod=await import("https://cdn.jsdelivr.net/npm/libraw-wasm-nothread@1.6.0-nothread.1/dist/index.js");
  decoderModule=mod.default||mod.LibRaw||mod;
+ if(typeof decoderModule!=="function")throw new Error("تعذر تهيئة محرك LibRaw.");
  return decoderModule;
 }
 function saveBlob(blob,name){
