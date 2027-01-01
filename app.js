@@ -664,16 +664,18 @@ function blobToThumb(blob){
  return new Promise(resolve=>{const url=URL.createObjectURL(blob),im=new Image();im.onload=()=>{const c=document.createElement("canvas"),scale=Math.min(1,360/Math.max(im.naturalWidth,im.naturalHeight));c.width=Math.max(1,Math.round(im.naturalWidth*scale));c.height=Math.max(1,Math.round(im.naturalHeight*scale));c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);resolve(c.toDataURL("image/jpeg",.78))};im.onerror=()=>{URL.revokeObjectURL(url);resolve("")};im.src=url});
 }
 async function convertOne(file,index,LibRaw){
- let raw=null;
+ let raw=null,stage="قراءة ملف RAW";
  try{
   raw=new LibRaw();
   const bytes=new Uint8Array(await file.arrayBuffer());
+  stage="فك بيانات RAW";
   await raw.open(bytes);
   const result=await raw.imageData();
   const width=result.width,height=result.height,data=result.data;
   if(!width||!height||!data)throw new Error("لم يُرجع محرك RAW بيانات صورة صالحة");
   const channels=result.channels||Math.round(data.length/(width*height));
   if(channels!==3&&channels!==4)throw new Error("تنسيق بيانات الصورة غير مدعوم ("+channels+" قنوات)");
+  stage="تجهيز الصورة";
   const rgba=new Uint8ClampedArray(width*height*4);
   for(let p=0,q=0;p<width*height;p++,q+=channels){
    const factor=data instanceof Uint16Array?1/257:1;
@@ -681,18 +683,31 @@ async function convertOne(file,index,LibRaw){
   }
   const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext("2d",{alpha:false});ctx.putImageData(new ImageData(rgba,width,height),0,0);
+  stage="إنشاء ملف PNG";
   const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("فشل إنشاء PNG")),"image/png"));
   canvas.width=canvas.height=1;
   const thumb=await blobToThumb(blob);
   const outName=file.name.replace(/\.[^.]+$/,"")+".png";
-  if(folder){const handle=await folder.getFileHandle(outName,{create:true});const writable=await handle.createWritable();await writable.write(blob);await writable.close()}
-  else saveBlob(blob,outName);
+  let savedToFolder=false,saveWarning="";
+  if(folder){
+   let writable=null;
+   try{
+    const handle=await folder.getFileHandle(outName,{create:true});
+    writable=await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();writable=null;savedToFolder=true;
+   }catch(saveError){
+    if(writable){try{await writable.abort()}catch(_){}}
+    saveWarning="تعذر الحفظ في المجلد ("+(saveError.message||"حصة التخزين")+")؛ تم تحويل الصورة وسيتم تنزيلها بدلاً من ذلك.";
+    saveBlob(blob,outName);
+   }
+  }else saveBlob(blob,outName);
   const card=document.createElement("article");card.className="raw-result-card";
-  card.innerHTML=(thumb?'<img src="'+thumb+'" alt="معاينة '+escapeHtml(outName)+'">':'<div class="raw-thumb-placeholder">PNG</div>')+'<div><b>'+escapeHtml(outName)+'</b><small>'+width.toLocaleString()+" × "+height.toLocaleString()+" • "+fmt(blob.size)+'</small></div><span class="raw-done">تم التحويل</span>';
+  card.innerHTML=(thumb?'<img src="'+thumb+'" alt="معاينة '+escapeHtml(outName)+'">':'<div class="raw-thumb-placeholder">PNG</div>')+'<div><b>'+escapeHtml(outName)+'</b><small>'+width.toLocaleString()+" × "+height.toLocaleString()+" • "+fmt(blob.size)+'</small></div><span class="raw-done">تم التحويل</span>'+(saveWarning?'<small class="raw-save-warning">'+escapeHtml(saveWarning)+'</small>':'');
   $("rawGalleryGrid").appendChild(card);$("rawGallery").classList.remove("hidden");
   const item=$("rawItem"+index);if(item)item.textContent="تم";
   return true;
- }catch(e){const item=$("rawItem"+index);if(item)item.textContent="فشل";throw e}
+ }catch(e){const item=$("rawItem"+index);if(item)item.textContent="فشل";e.message="["+stage+"] "+(e.message||String(e));throw e}
  finally{if(raw&&typeof raw.dispose==="function")raw.dispose()}
 }
 start.onclick=async()=>{
