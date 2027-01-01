@@ -581,7 +581,9 @@ $("toolContent").innerHTML=`
 <p>حوّل صور الكاميرات إلى PNG محلياً على جهازك. PNG يحفظ ناتج التطوير دون ضغط فاقد، مع إبقاء أبعاد الصورة كاملة قدر الإمكان.</p>
 <div class="compress-panel rawpng-panel">
 <div class="rawpng-intro"><div class="rawpng-mark">RAW <span>→</span> PNG</div><div><b>تحويل دفعات كبيرة</b><small>حتى 200 صورة • حد اختيار مستهدف 3GB</small></div></div>
-<label class="file-drop" for="rawFiles"><span class="drop-symbol">＋</span><strong>اسحب ملفات RAW هنا أو اخترها</strong><small>CR2 · CR3 · NEF · ARW · DNG · RAF · ORF · RW2 · PEF · SRW</small></label>
+<label class="file-drop" for="rawFiles"><span class="drop-symbol">＋</span><strong>اسحب ملفات RAW هنا أو اختر دفعة</strong><small>CR2 · CR3 · NEF · ARW · DNG · RAF · ORF · RW2 · PEF · SRW</small></label>
+<div class="raw-single-pick"><button class="ghost-btn" id="rawSinglePick" type="button">اختيار صورة واحدة وتحويلها</button><small>أو اختر عدة صور للمعالجة المتتابعة</small></div>
+<input id="rawSingleFile" type="file" accept=".cr2,.cr3,.nef,.nrw,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.sr2,.srf,.3fr,.fff,.iiq,.x3f,.kdc,.dcr,.erf,.mef,.mos,.mrw,.raw" class="hidden">
 <input id="rawFiles" type="file" multiple accept=".cr2,.cr3,.nef,.nrw,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.sr2,.srf,.3fr,.fff,.iiq,.x3f,.kdc,.dcr,.erf,.mef,.mos,.mrw,.raw" class="hidden">
 <div class="rawpng-stats"><div><small>الصور المحددة</small><b id="rawCount">0 / 200</b></div><div><small>الحجم الإجمالي</small><b id="rawSize">0 MB</b></div><div><small>الحالة</small><b id="rawState">بانتظار الملفات</b></div></div>
 <div id="rawFileList" class="raw-file-list"><div class="raw-empty">لم تتم إضافة صور بعد.</div></div>
@@ -591,7 +593,7 @@ $("toolContent").innerHTML=`
 <div id="rawGallery" class="raw-gallery hidden"><div class="vs-section-title"><b>معاينة النتائج</b><small>صور مصغرة للنتائج المحوّلة • افتح الصورة لمعاينتها</small></div><div class="raw-gallery-grid" id="rawGalleryGrid"></div></div>
 <p class="compression-note">تنبيه جودة: PNG لا يضيف ضغطاً فاقداً، لكنه لا يعيد معلومات RAW التي لا تنتقل إلى صورة RGB مطوّرة. إعدادات توازن الأبيض والألوان تعتمد على محرك LibRaw. تتم معالجة صورة واحدة في كل مرة لتقليل استهلاك الذاكرة.</p>
 </div></div>`;
-const input=$("rawFiles"),list=$("rawFileList"),start=$("rawStart"),clear=$("rawClear"),folderBtn=$("rawChooseFolder");
+const input=$("rawFiles"),singleInput=$("rawSingleFile"),singlePick=$("rawSinglePick"),list=$("rawFileList"),start=$("rawStart"),clear=$("rawClear"),folderBtn=$("rawChooseFolder");
 const MAX_COUNT=200,MAX_BYTES=3*1024*1024*1024;
 const allowed=/\.(cr2|cr3|nef|nrw|arw|dng|raf|orf|rw2|pef|srw|sr2|srf|3fr|fff|iiq|x3f|kdc|dcr|erf|mef|mos|mrw|raw)$/i;
 let files=[],folder=null,decoderModule=null,working=false;
@@ -604,6 +606,8 @@ function refresh(){
  list.innerHTML=files.length?files.map((f,i)=>'<div class="raw-file-row"><span class="raw-file-index">'+(i+1)+'</span><div><b>'+escapeHtml(f.name)+'</b><small>'+fmt(f.size)+'</small></div><span class="raw-file-status" id="rawItem'+i+'">جاهز</span></div>').join(""):'<div class="raw-empty">لم تتم إضافة صور بعد.</div>';
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+singlePick.onclick=()=>{if(!working)singleInput.click()};
+singleInput.addEventListener("change",()=>{const f=singleInput.files&&singleInput.files[0];if(!f)return;if(!allowed.test(f.name)){toast("صيغة الملف ليست RAW مدعومة.");singleInput.value="";return}if(f.size>MAX_BYTES){toast("حجم الصورة يتجاوز الحد الحالي 3GB.");singleInput.value="";return}files=[f];refresh();setState("صورة واحدة جاهزة للتحويل");singleInput.value="";start.click()});
 input.addEventListener("change",()=>{
  const incoming=Array.from(input.files||[]).filter(f=>allowed.test(f.name));
  const invalid=(input.files||[]).length-incoming.length;
@@ -628,7 +632,7 @@ clear.onclick=()=>{if(working)return;files=[];refresh();setState("تم مسح ا
 async function loadDecoder(){
  if(decoderModule)return decoderModule;
  setState("تحميل محرك RAW...");
- const mod=await import("https://esm.sh/libraw-wasm@1.6.0");
+ const mod=await import("https://cdn.jsdelivr.net/npm/libraw-wasm-nothread@1.6.0-nothread.1/dist/index.js");
  decoderModule=mod.default||mod.LibRaw||mod;
  return decoderModule;
 }
@@ -681,12 +685,12 @@ start.onclick=async()=>{
    const file=files[i];$("rawProgressText").textContent="تحويل "+(i+1)+" من "+files.length+": "+file.name;
    $("rawProgressBar").style.width=(i/files.length*100)+"%";setState("جارٍ التحويل");
    try{await convertOne(file,i,LibRaw);completed++}
-   catch(e){failed++;const row=document.createElement("div");row.className="raw-file-row raw-file-error";row.textContent=file.name+" — "+(e.message||"تعذر التحويل");$("rawGalleryGrid").appendChild(row)}
+   catch(e){failed++;const row=document.createElement("div");row.className="raw-file-row raw-file-error";row.textContent=file.name+" — "+(e.message||String(e)||"تعذر التحويل");$("rawGalleryGrid").appendChild(row);$("rawGallery").classList.remove("hidden");const item=$("rawItem"+i);if(item)item.textContent="فشل: "+(e.message||"خطأ");}
    $("rawProgressBar").style.width=((i+1)/files.length*100)+"%";
   }
   $("rawProgressText").textContent="اكتمل: "+completed+" صورة • فشل: "+failed;
-  setState("اكتمل التحويل");
-  toast("اكتمل تحويل "+completed+" صورة إلى PNG.");
+  setState(failed?"اكتمل مع وجود أخطاء":"اكتمل التحويل");
+  toast("اكتمل تحويل "+completed+" صورة إلى PNG"+(failed?"، وفشل "+failed+". افتح تفاصيل الخطأ أسفل النتائج.":"."));
  }catch(e){setState("تعذر تحميل المحرك");$("rawProgressText").textContent="خطأ: "+(e.message||"تعذر تحميل محرك RAW");toast("تعذر تشغيل محرك RAW: "+(e.message||"خطأ"))}
  finally{working=false;start.disabled=!files.length;clear.disabled=!files.length;folderBtn.disabled=false}
 };
